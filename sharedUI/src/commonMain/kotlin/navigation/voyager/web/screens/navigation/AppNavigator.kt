@@ -1,17 +1,12 @@
 package navigation.voyager.web.screens.navigation
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import cafe.adriel.voyager.core.annotation.InternalVoyagerApi
+import cafe.adriel.voyager.core.lifecycle.DisposableEffectIgnoringConfiguration
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
-import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.NavigatorContent
-import cafe.adriel.voyager.navigator.NavigatorDisposeBehavior
-import cafe.adriel.voyager.navigator.OnBackPressed
-import cafe.adriel.voyager.navigator.compositionUniqueId
-import cafe.adriel.voyager.navigator.currentOrThrow
 
 /**
  * Wraps a Voyager `Navigator` and registers it with [LocalNavigationTreeHolder] so it becomes a
@@ -30,22 +25,20 @@ fun AppNavigator(
 ) {
     val navigationTreeHolder = LocalNavigationTreeHolder.current
 
-    val parentNavigator = LocalNavigator.currentOrThrow
-    val hostScreen = parentNavigator.lastItem
-
     Navigator(
         screens = listOf(screen),
         content = { navigator ->
-            DisposableEffect(navigator) {
+            // Ignoring-configuration variant matches how Voyager's own internal disposal effects
+            // are written (see NavigatorDisposableEffect) - deregistration always runs unconditionally
+            // on a genuine dispose, no "did the host screen really leave" heuristic needed: Compose
+            // only calls onDispose here when this Navigator truly leaves composition (confirmed via
+            // Voyager's tab switching, which gives each tab a distinct keyed SaveableStateProvider
+            // slot rather than reusing/blipping the same composition), and [addNestedNavigator]'s
+            // parent-chain walk on the next mount self-heals the list regardless of ordering.
+            DisposableEffectIgnoringConfiguration(navigator) {
                 navigationTreeHolder.addNestedNavigator(navigator)
                 onDispose {
-                    // Only deregister if the host screen genuinely left the parent stack - a
-                    // recomposition can briefly dispose+recreate this Navigator while the host
-                    // screen never actually goes away, and that must not be read as "this level
-                    // closed".
-                    if (hostScreen !in parentNavigator.items) {
-                        navigationTreeHolder.removeNestedNavigator(navigator)
-                    }
+                    navigationTreeHolder.removeNestedNavigator(navigator)
                 }
             }
             content(navigator)

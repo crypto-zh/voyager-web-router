@@ -8,29 +8,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.core.screen.ScreenKey
 import cafe.adriel.voyager.navigator.LocalNavigator
-import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.CurrentTab
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.Tab
 import cafe.adriel.voyager.navigator.tab.TabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
-import navigation.voyager.web.screens.navigation.AppNavigator
 import navigation.voyager.web.screens.navigation.AppTab
+import navigation.voyager.web.screens.navigation.LocalNavigationTreeHolder
 import navigation.voyager.web.screens.navigation.RouteNode
 import navigation.voyager.web.screens.navigation.RouteRegistry
 import navigation.voyager.web.screens.navigation.routeRegistry
@@ -52,7 +49,26 @@ class TabScreen(private val initialTab: AppTab = FirstTab) : Screen, RouteNode {
 
     @Composable
     override fun Content() {
+        val navigationTreeHolder = LocalNavigationTreeHolder.current
+        val parentNavigator = LocalNavigator.currentOrThrow
+
         TabNavigator(initialTab) { tabNavigator ->
+            DisposableEffect(tabNavigator) {
+                // The active tab isn't its own URL segment (see the package README), so
+                // navigateTo() can't tell "switch tabs" apart from "same TabScreen key, nothing to
+                // do" by comparing screen keys alone - this gives it a way to actually switch.
+                navigationTreeHolder.registerTabSwitcher(parentNavigator) { targetRootKey ->
+                    val target = tabs.firstOrNull { it.rootScreenKey == targetRootKey }
+                    if (target == null || tabNavigator.current.key == target.key) {
+                        false
+                    } else {
+                        tabNavigator.current = target
+                        true
+                    }
+                }
+                onDispose { navigationTreeHolder.registerTabSwitcher(parentNavigator, null) }
+            }
+
             Scaffold(
                 content = { innerPadding ->
                     Column(

@@ -71,3 +71,25 @@ fun parseRoute(path: String, rootRegistry: RouteRegistry, fallback: RouteNode): 
  */
 fun buildPath(levels: List<List<ScreenKey>>): String =
     "/" + levels.flatten().joinToString("/")
+
+/**
+ * Walks [levels] - screen keys already grouped by level, e.g. from tracked navigators rather than
+ * a URL string - through [rootRegistry] the same way [parseRoute] walks a path, descending into a
+ * node's [RouteNode.nestedRegistry] whenever it opens a nested level. Returns the deepest node
+ * resolved this way, or null if any key along the way doesn't resolve.
+ *
+ * Used to tell whether [levels] is structurally complete: if the deepest node's
+ * [RouteNode.opensNestedLevel] is true, a nested `Navigator` for it hasn't mounted (and
+ * contributed its own level) yet - see [NavigationTreeHolder.onNavigatorsChanged].
+ */
+fun resolveDeepestNode(levels: List<List<ScreenKey>>, rootRegistry: RouteRegistry): RouteNode? {
+    var registry = rootRegistry
+    var node: RouteNode? = null
+    for (levelKeys in levels) {
+        for (key in levelKeys) {
+            node = registry.resolve(key) ?: return null
+        }
+        node?.let { if (it.opensNestedLevel) registry = it.nestedRegistry }
+    }
+    return node
+}

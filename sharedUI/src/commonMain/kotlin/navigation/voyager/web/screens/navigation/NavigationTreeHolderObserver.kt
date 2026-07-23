@@ -4,17 +4,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.combine
 
 /**
  * Turns on the whole URL-sync mechanism for [LocalNavigationTreeHolder]. Mount once, near the
  * root of the composition (see `App.kt`). Does two things:
  *
- * 1. Whenever [NavigationTreeHolder.currentNavigators] changes (a nested `Navigator`
- *    mounts/unmounts), retries any navigation that was waiting on that level
- *    ([NavigationTreeHolder.retryPendingNavigation]), then subscribes to every navigator's
- *    screen-key stack via `snapshotFlow`/`combine` and forwards any change to
- *    [NavigationTreeHolder.onNavigatorsChanged].
+ * 1. Runs a single, long-lived `snapshotFlow` over
+ *    `navigationTreeHolder.currentNavigators.map { it.items.map { it.key } }` for the lifetime of
+ *    the composition. Because that lambda reads [NavigationTreeHolder.currentNavigators] itself
+ *    (a Compose `State`) as well as each navigator's `.items`, Compose's snapshot system
+ *    automatically re-tracks dependencies - including navigators that only appear on a later
+ *    run - on every re-invocation, so this one flow reacts correctly to both a nested `Navigator`
+ *    mounting/unmounting and any tracked navigator's stack changing, with no manual bookkeeping of
+ *    "one flow per navigator" and no `LaunchedEffect` restart tied to the navigator list changing
+ *    (a restart-based design previously let a stale collector's write race a newer one's).
  * 2. Subscribes to [WebHistoryController.addPopStateListener] (browser Back/Forward) for the
  *    lifetime of the composition, forwarding the resulting path to
  *    [NavigationTreeHolder.navigateTo].
@@ -23,17 +26,17 @@ import kotlinx.coroutines.flow.combine
 fun NavigationTreeHolderObserver() {
     val navigationTreeHolder = LocalNavigationTreeHolder.current
 
-    LaunchedEffect(navigationTreeHolder.currentNavigators) {
-        navigationTreeHolder.retryPendingNavigation()
-
-        val perNavigatorFlows = navigationTreeHolder.currentNavigators.map { navigator ->
-            snapshotFlow { navigator.items.map { it.key } }
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            navigationTreeHolder.currentNavigators.map { navigator -> navigator.items.map { it.key } }
+        }.collect {
+            navigationTreeHolder.retryPendingNavigation()
+            // retryPendingNavigation can synchronously mutate a navigator (via navigateTo ->
+            // replaceAll), so the levels captured above may already be stale - re-read rather than
+            // trust the pre-retry snapshot.
+            val freshLevels = navigationTreeHolder.currentNavigators.map { navigator -> navigator.items.map { it.key } }
+            navigationTreeHolder.onNavigatorsChanged(freshLevels)
         }
-
-        combine(perNavigatorFlows) { it.toList() }
-            .collect { levels ->
-                navigationTreeHolder.onNavigatorsChanged(levels)
-            }
     }
 
     DisposableEffect(Unit) {
